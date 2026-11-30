@@ -95,22 +95,28 @@ async fn handle_connection(mut stream: TcpStream, state: ControlState) -> std::i
         }
         ("PUT", "/config") | ("POST", "/config") => match serde_json::from_slice::<RelayConfig>(&req.body) {
             Ok(incoming) => match incoming.normalized_and_validated() {
-                Ok(validated) => match validated.save_atomic(&state.config_path) {
-                    Ok(()) => {
-                        state.pending_restart.store(true, Ordering::SeqCst);
-                        let payload = serde_json::json!({
-                            "ok": true,
-                            "pending_restart": true,
-                            "config": validated,
-                        });
-                        ("200 OK", payload.to_string(), false)
+                Ok(mut validated) => {
+                    let existing = current_config(&state).await;
+                    if validated.url != existing.url && validated.state == existing.state {
+                        validated.state = None;
                     }
-                    Err(e) => (
-                        "500 Internal Server Error",
-                        serde_json::json!({ "error": format!("Failed to write config: {e}") }).to_string(),
-                        false,
-                    ),
-                },
+                    match validated.save_atomic(&state.config_path) {
+                        Ok(()) => {
+                            state.pending_restart.store(true, Ordering::SeqCst);
+                            let payload = serde_json::json!({
+                                "ok": true,
+                                "pending_restart": true,
+                                "config": validated,
+                            });
+                            ("200 OK", payload.to_string(), false)
+                        }
+                        Err(e) => (
+                            "500 Internal Server Error",
+                            serde_json::json!({ "error": format!("Failed to write config: {e}") }).to_string(),
+                            false,
+                        ),
+                    }
+                }
                 Err(msg) => (
                     "400 Bad Request",
                     serde_json::json!({ "error": msg }).to_string(),
@@ -344,8 +350,33 @@ mod tests {
         let (code, _) = send_raw_http(addr, &req).await;
         assert_eq!(code, 400);
 
-        // 3. PUT /config with valid payload -> 200 and persists to disk
-        let good_body = serde_json::json!({
+        // 3. PUT /config with new URL + same old state -> state auto-cleared
+        let url_change_body = serde_json::json!({
+            "url": "wss://relay.example.com/api/v1/provider",
+            "state": { "code": "TEST-CODE", "secret": "TEST-SECRET" },
+            "serial_number": "C02KL2YKDNCR",
+            "unique_device_id": "11111111-2222-3333-4444-555555555555",
+            "use_mac_identity": true
+        })
+        .to_string();
+        let req = format!(
+            "PUT /config HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{}",
+            url_change_body.len(),
+            url_change_body
+        );
+        let (code, body) = send_raw_http(addr, &req).await;
+        assert_eq!(code, 200);
+        assert_eq!(body["ok"], true);
+        assert_eq!(body["pending_restart"], true);
+        assert!(body["config"]["state"].is_null());
+
+        let disk_cfg = RelayConfig::load_sync(&config_path).unwrap();
+        assert_eq!(disk_cfg.url, "wss://relay.example.com/api/v1/provider");
+        assert!(disk_cfg.use_mac_identity);
+        assert_eq!(disk_cfg.state, None);
+
+        // 4. PUT /config keeping same URL preserves state
+        let same_url_body = serde_json::json!({
             "url": "wss://relay.example.com/api/v1/provider",
             "state": { "code": "NEW-CODE", "secret": "NEW-SECRET" },
             "serial_number": "C02KL2YKDNCR",
@@ -355,17 +386,12 @@ mod tests {
         .to_string();
         let req = format!(
             "PUT /config HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{}",
-            good_body.len(),
-            good_body
+            same_url_body.len(),
+            same_url_body
         );
-        let (code, body) = send_raw_http(addr, &req).await;
+        let (code, _) = send_raw_http(addr, &req).await;
         assert_eq!(code, 200);
-        assert_eq!(body["ok"], true);
-        assert_eq!(body["pending_restart"], true);
-
         let disk_cfg = RelayConfig::load_sync(&config_path).unwrap();
-        assert_eq!(disk_cfg.url, "wss://relay.example.com/api/v1/provider");
-        assert!(disk_cfg.use_mac_identity);
         assert_eq!(disk_cfg.state.unwrap().code, "NEW-CODE");
 
         // 4. POST /restart triggers restart_fn

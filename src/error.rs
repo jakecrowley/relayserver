@@ -26,5 +26,7 @@ pub enum RelayError {
     WSError(#[from] tokio_tungstenite::tungstenite::Error),
     #[error("JSON error: {0}")]
     JSONError(#[from] serde_json::Error),
+    #[error("Registration rejected: {0}")]
+    RegistrationRejected(String),
 }
 

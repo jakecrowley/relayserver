@@ -328,6 +328,35 @@ impl RelayCommand {
 
 pub type Relay = Arc<ResourceManager<RelayResource>>;
 
+pub fn parse_register_response(raw: &str) -> Result<RelayState, String> {
+    let val: serde_json::Value =
+        serde_json::from_str(raw).map_err(|e| format!("invalid JSON: {e}"))?;
+    if let Some(data) = val.get("data") {
+        if let (Some(code), Some(secret)) = (
+            data.get("code").and_then(|v| v.as_str()).filter(|s| !s.is_empty()),
+            data.get("secret").and_then(|v| v.as_str()).filter(|s| !s.is_empty()),
+        ) {
+            return Ok(RelayState {
+                code: code.to_string(),
+                secret: secret.to_string(),
+            });
+        }
+        if let Some(err) = data.get("error").and_then(|v| v.as_str()) {
+            return Err(err.to_string());
+        }
+        if let Some(msg) = data.get("message").and_then(|v| v.as_str()) {
+            return Err(msg.to_string());
+        }
+    }
+    if let Some(err) = val.get("error").and_then(|v| v.as_str()) {
+        return Err(err.to_string());
+    }
+    if let Some(msg) = val.get("message").and_then(|v| v.as_str()) {
+        return Err(msg.to_string());
+    }
+    Err(format!("unexpected register response: {raw}"))
+}
+
 impl Resource for RelayResource {
     async fn generate(self: &Arc<Self>) -> Result<JoinHandle<()>, RelayError> {
         let (mut ws_stream, _) = connect_async(&*self.url.lock().await).await?;
@@ -338,8 +367,22 @@ impl Resource for RelayResource {
 
         ws_stream.send(RelayCommand { id: None, command: "register".to_string(), data: Some(mapped)}.to_message()).await?;
 
-        let item: RelayCommand = serde_json::from_str(&ws_stream.next().await.unwrap()?.into_text()?)?;
-        let Some(CommandData::Code { code }) = item.data else { panic!("bad response!") };
+        let raw_reply = ws_stream
+            .next()
+            .await
+            .ok_or_else(|| RelayError::RegistrationRejected("connection closed during register".to_string()))??
+            .into_text()?;
+
+        let code = match parse_register_response(&raw_reply) {
+            Ok(code) => code,
+            Err(reason) => {
+                if state.is_some() {
+                    println!("Registration rejected ({reason}); clearing saved relay state for fresh registration");
+                    *state = None;
+                }
+                return Err(RelayError::RegistrationRejected(reason));
+            }
+        };
 
         println!("Connected with code {}", code.code);
 
@@ -497,5 +540,21 @@ mod spotcheck {
         let resp = build_sign_data_response(42);
         let text = serde_json::to_string(&resp).unwrap();
         assert!(text.contains(r#""data":{}"#));
+    }
+
+    #[test]
+    fn parse_register_response_handles_success_and_error() {
+        let ok = parse_register_response(r#"{"command":"response","data":{"code":"ABCD-1234","secret":"s3cr3t"}}"#).unwrap();
+        assert_eq!(ok.code, "ABCD-1234");
+        assert_eq!(ok.secret, "s3cr3t");
+
+        let err = parse_register_response(r#"{"command":"error","data":{"error":"invalid secret"}}"#).unwrap_err();
+        assert_eq!(err, "invalid secret");
+
+        let top_err = parse_register_response(r#"{"error":"invalid secret"}"#).unwrap_err();
+        assert_eq!(top_err, "invalid secret");
+
+        let empty = parse_register_response(r#"{"command":"response","data":{}}"#).unwrap_err();
+        assert!(empty.contains("unexpected register response"));
     }
 }
