@@ -4,14 +4,14 @@ Suite: stable
 Codename: stable
 Components: main
 Architectures: iphoneos-arm iphoneos-arm64
-Date: Thu, 26 Nov 2026 07:25:33 UTC
+Date: Mon, 30 Nov 2026 02:56:24 UTC
 
 SHA256:
- 1c8a2f32dd3050e063a564865a0010e96fb60b1474628a1c3a5c397b869e8fd7 4791 Packages
- 8f9cd84ba1e0518201d1866cc61a091aeda5bcfda6c40b1e4d0bc2b9242f7dd7 1288 Packages.gz
+ 4d0d65f7e1db25ffc51de3f7b39170f75d7e9da24f8d7b2aed088a6454d55423 5783 Packages
+ ae8b6d6bebdc40d5c3eeaaf07e2c76ce88067afba735a5eda96e6e1cbfc6d516 1492 Packages.gz
 MD5sum:
- ee2ad98a9f54dd8fb7a10124bcfc130f 4791 Packages
- 29393363635165ed9328bb3baf248ff9 1288 Packages.gz
+ 369a5ba8ea46370482f33d9111de5d81 5783 Packages
+ 866ecb5a18b7534e8e6905e6a944ab91 1492 Packages.gz
 SHA1:
- 14e9c21a97546552aab414e9c8dc3055074acf95 4791 Packages
- 8c99e157e907b30758d06e1c089c318efff68e85 1288 Packages.gz
+ b238f5d18d03fa2dbda991c837b2344a70c6bae6 5783 Packages
+ 55575116d95e7e724cd5d7e858b09fce93c7ec7e 1492 Packages.gz
